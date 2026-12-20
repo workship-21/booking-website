@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Book a session</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+<div class="wrap">
+<aside>
+  <div class="orb" aria-hidden="true"></div>
+  <div><h1 id="pName"></h1><p class="tag" id="pTag"></p></div>
+
+  <section class="wallet" aria-label="Your wallet">
+    <small>Your wallet</small>
+    <div class="bal" id="bal">£0.00</div>
+    <div class="row" id="walletBtns"><button class="btn dark" id="topBtn">Top up</button><button class="btn" id="histBtn">History</button></div>
+    <span class="note" id="walletNote">Sign in to top up and book.</span>
+  </section>
+
+  <div class="foot">
+    <span class="note" id="who"></span>
+    <button class="btn dark" id="signInBtn">Sign in or create account</button>
+    <button class="btn" id="myBtn" hidden>My bookings</button>
+    <button class="btn dark" id="editBtn" hidden>Edit page &amp; prices</button>
+    <button class="btn" id="adminBtn" hidden>Bookings received</button>
+    <button class="btn" id="signOutBtn" hidden>Sign out</button>
+  </div>
+</aside>
+
+<main>
+  <div class="banner" id="banner" hidden></div>
+  <div class="pills" role="group" aria-label="Filter services">
+    <button class="pill" data-f="all" aria-pressed="true">All</button>
+    <button class="pill" data-f="call" aria-pressed="false">1:1 Call</button>
+    <button class="pill" data-f="dm" aria-pressed="false">Priority DM</button>
+  </div>
+  <div class="grid" id="grid"><p class="muted">Loading…</p></div>
+  <section class="about">
+    <h2>About me</h2>
+    <p id="pAbout"></p>
+    <a class="li" id="pLink" href="#" aria-label="LinkedIn profile" target="_blank" rel="noopener" hidden>in</a>
+  </section>
+</main>
+</div>
+
+<!-- Sign in / create account -->
+<dialog id="dAuth"><form id="fAuth">
+  <div class="dh"><h2 id="aTitle">Sign in</h2><button class="x" type="button" data-close aria-label="Close">×</button></div>
+  <div class="db">
+    <div class="tabs"><button type="button" class="chip" id="tabIn" aria-pressed="true">Sign in</button><button type="button" class="chip" id="tabUp" aria-pressed="false">Create account</button></div>
+    <label id="aNameL" hidden>Your name<input id="aName" autocomplete="name"></label>
+    <label>Email<input id="aEmail" type="email" required autocomplete="email"></label>
+    <label>Password<input id="aPass" type="password" required minlength="8" autocomplete="current-password"></label>
+    <div class="msg" id="aMsg"></div>
+  </div>
+  <div class="df"><button class="btn dark" id="aGo">Sign in</button></div>
+</form></dialog>
+
+<!-- Book a service -->
+<dialog id="dBook"><form id="fBook">
+  <div class="dh"><h2 id="bTitle">Book</h2><button class="x" type="button" data-close aria-label="Close">×</button></div>
+  <div class="db">
+    <div class="muted" id="bMeta"></div>
+    <div id="bWhen"><div style="font-weight:600;font-size:14px;margin-bottom:6px">Pick a time <span class="muted" style="font-weight:500">· shown in your time</span></div><div class="slots" id="bSlots"></div></div>
+    <label>What would you like to cover?<textarea id="bNote" maxlength="2000"></textarea></label>
+    <div class="sum"><span>Price</span><span id="bPrice"></span></div>
+    <div class="sum"><span>Wallet after payment</span><span id="bAfter"></span></div>
+    <div class="msg" id="bMsg"></div>
+  </div>
+  <div class="df"><button class="btn" type="button" id="bTop">Top up wallet</button><button class="btn dark" id="bPay">Pay from wallet</button></div>
+</form></dialog>
+
+<!-- Top up -->
+<dialog id="dTop"><form id="fTop">
+  <div class="dh"><h2>Top up wallet</h2><button class="x" type="button" data-close aria-label="Close">×</button></div>
+  <div class="db">
+    <div class="chips" id="tChips"></div>
+    <label>Or enter an amount (£)<input id="tAmt" type="number" min="5" max="1000" step="1" inputmode="decimal"></label>
+    <p class="note muted" id="tNote" style="margin:0"></p>
+    <div class="msg" id="tMsg"></div>
+  </div>
+  <div class="df"><button class="btn dark" id="tGo">Add funds</button></div>
+</form></dialog>
+
+<!-- Lists: history, bookings -->
+<dialog id="dList"><div>
+  <div class="dh"><h2 id="lTitle"></h2><button class="x" type="button" data-close aria-label="Close">×</button></div>
+  <div class="db" id="lBody"></div>
+</div></dialog>
+
+<!-- Owner: edit page -->
+<dialog id="dEdit"><form id="fEdit">
+  <div class="dh"><h2>Edit page &amp; prices</h2><button class="x" type="button" data-close aria-label="Close">×</button></div>
+  <div class="db">
+    <h4>Profile</h4>
+    <label>Name<input id="eName" maxlength="80"></label>
+    <label>Tagline<input id="eTag" maxlength="140"></label>
+    <label>About me<textarea id="eAbout" maxlength="3000"></textarea></label>
+    <label>LinkedIn link<input id="eLink" type="url" placeholder="https://www.linkedin.com/in/…"></label>
+    <h4>Availability (UK time)</h4>
+    <div class="daysel" id="eDays"></div>
+    <div class="three">
+      <label>From<input id="eFrom" type="time" step="900"></label>
+      <label>Until<input id="eTo" type="time" step="900"></label>
+      <label>Days ahead<input id="eAhead" type="number" min="1" max="60"></label>
+    </div>
+    <div class="cal">
+      <b>Google Calendar</b>
+      <span class="note muted" id="eCalNote"></span>
+      <div class="row" id="eCalBtns"></div>
+    </div>
+    <h4>Services</h4>
+    <div id="eSvcs" style="display:grid;gap:10px"></div>
+    <button class="btn" type="button" id="eAdd">Add a service</button>
+    <div class="msg" id="eMsg"></div>
+  </div>
+  <div class="df"><button class="btn" type="button" data-close>Cancel</button><button class="btn dark" id="eSave">Save changes</button></div>
+</form></dialog>
+
+<script src="/app.js"></script>
+</body>
+</html>
