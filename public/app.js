@@ -26,7 +26,7 @@
     return data;
   }
 
-  const S = { profile: {}, services: [], user: null, payments: "test", google: {}, filter: "all" };
+  const S = { profile: {}, services: [], user: null, payments: "off", wallet: false, cancelHours: 24, google: {}, filter: "all" };
 
   /* ------------------------------ render ------------------------------ */
   function render() {
@@ -38,13 +38,15 @@
     $("pLink").hidden = !p.linkedin;
     if (p.linkedin) $("pLink").href = p.linkedin;
 
+    $("walletBox").hidden = !S.wallet;
     $("bal").textContent = money(u ? u.balancePence : 0);
     $("walletBtns").hidden = !u;
-    $("walletNote").textContent = u ? "Pay for any session from your balance." : "Sign in to top up and book.";
+    $("walletNote").textContent = u ? "Optional: pay for sessions from your balance." : "Sign in to use your wallet.";
     $("who").textContent = u ? `Signed in as ${u.name}` : "";
     $("signInBtn").hidden = !!u;
     $("signOutBtn").hidden = $("myBtn").hidden = !u;
     $("editBtn").hidden = $("adminBtn").hidden = !u?.isOwner;
+    $("testBanner").hidden = S.payments !== "test";
 
     const list = S.services.filter((s) => S.filter === "all" || s.kind === S.filter);
     $("grid").innerHTML = list.length
@@ -58,56 +60,43 @@
 
   async function load() {
     const d = await api("/site");
-    Object.assign(S, { profile: d.profile, services: d.services, user: d.user, payments: d.payments, google: d.google });
+    Object.assign(S, { profile: d.profile, services: d.services, user: d.user, payments: d.payments, wallet: d.wallet, cancelHours: d.cancelHours, google: d.google });
     render();
   }
 
-  function banner(text) { $("banner").textContent = text; $("banner").hidden = !text; }
-
-  // Messages after returning from Stripe or Google
-  function readReturnParams() {
-    const q = new URLSearchParams(location.search);
-    const msgs = {
-      "topup=success": "Payment received. Your wallet has been topped up.",
-      "topup=pending": "We're confirming your payment. Your balance will update shortly; refresh in a moment.",
-      "topup=cancelled": "Top-up cancelled. No money was taken.",
-      "google=connected": "Google Calendar connected. Busy times are now hidden and bookings go straight into your calendar.",
-      "google=failed": "Couldn't connect Google Calendar. Please try again.",
-      "google=cancelled": "Google Calendar connection was cancelled.",
-      "google=not-configured": "Google Calendar isn't set up on the server yet. Add GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET to .env (see README).",
-      "google=owner-only": "Only the page owner can connect Google Calendar. Sign in with the owner email first.",
-    };
-    for (const [k, v] of q) if (msgs[`${k}=${v}`]) banner(msgs[`${k}=${v}`]);
-    if (q.toString()) history.replaceState(null, "", location.pathname);
-  }
+  function banner(text, kind = "") { $("banner").textContent = text; $("banner").hidden = !text; $("banner").className = "banner " + kind; }
 
   /* ------------------------------ dialogs ----------------------------- */
   document.addEventListener("click", (e) => { const c = e.target.closest("[data-close]"); if (c) c.closest("dialog").close(); });
   const listDialog = (title, html) => { $("lTitle").textContent = title; $("lBody").innerHTML = html; if (!$("dList").open) $("dList").showModal(); };
 
   /* ------------------------------- auth ------------------------------- */
-  let signUp = false, afterAuth = null;
-  function openAuth(then) {
-    afterAuth = then || null;
-    setMsg($("aMsg"), "");
-    setAuthTab(false);
-    $("dAuth").showModal();
+  let mode = "in", afterAuth = null;
+  function openAuth(then) { afterAuth = then || null; setMsg($("aMsg"), ""); setAuthMode("in"); $("dAuth").showModal(); }
+  function setAuthMode(m) {
+    mode = m;
+    $("tabIn").setAttribute("aria-pressed", m === "in"); $("tabUp").setAttribute("aria-pressed", m === "up");
+    $("aNameL").hidden = m !== "up"; $("aPassL").hidden = m === "forgot"; $("aForgot").hidden = m !== "in";
+    $("aPass").required = m !== "forgot";
+    $("aTitle").textContent = $("aGo").textContent = { in: "Sign in", up: "Create account", forgot: "Send reset link" }[m];
+    $("aPass").autocomplete = m === "up" ? "new-password" : "current-password";
+    setMsg($("aMsg"), m === "forgot" ? "Enter your email and we'll send you a link to choose a new password." : "");
   }
-  function setAuthTab(up) {
-    signUp = up;
-    $("tabIn").setAttribute("aria-pressed", !up); $("tabUp").setAttribute("aria-pressed", up);
-    $("aNameL").hidden = !up; $("aTitle").textContent = $("aGo").textContent = up ? "Create account" : "Sign in";
-    $("aPass").autocomplete = up ? "new-password" : "current-password";
-  }
-  $("tabIn").onclick = () => setAuthTab(false);
-  $("tabUp").onclick = () => setAuthTab(true);
+  $("tabIn").onclick = () => setAuthMode("in");
+  $("tabUp").onclick = () => setAuthMode("up");
+  $("aForgot").onclick = () => setAuthMode("forgot");
   $("signInBtn").onclick = () => openAuth();
   $("fAuth").addEventListener("submit", async (e) => {
     e.preventDefault();
     $("aGo").disabled = true;
     try {
-      const body = { email: $("aEmail").value, password: $("aPass").value, ...(signUp ? { name: $("aName").value } : {}) };
-      const d = await api(signUp ? "/auth/register" : "/auth/login", body);
+      if (mode === "forgot") {
+        await api("/auth/forgot", { email: $("aEmail").value });
+        setMsg($("aMsg"), "If that email has an account, a reset link is on its way. Check your inbox.", "ok");
+        return;
+      }
+      const body = { email: $("aEmail").value, password: $("aPass").value, ...(mode === "up" ? { name: $("aName").value } : {}) };
+      const d = await api(mode === "up" ? "/auth/register" : "/auth/login", body);
       S.user = d.user; $("aPass").value = ""; $("dAuth").close(); render();
       if (afterAuth) afterAuth();
     } catch (err) { setMsg($("aMsg"), err.message, "bad"); }
@@ -125,8 +114,14 @@
     $("bTitle").textContent = cur.title; $("bMeta").textContent = metaOf(cur);
     $("bPrice").textContent = money(cur.pricePence);
     $("bWhen").hidden = cur.kind === "dm";
+    $("bPay").textContent = S.payments === "test" ? `Book (test, no charge)` : `Pay ${money(cur.pricePence)}`;
+    $("bPay").disabled = S.payments === "off";
+    $("bPayNote").textContent = S.payments === "stripe" ? "Pay securely with card, Google Pay or Apple Pay. Visitors abroad can pay in their own currency."
+      : S.payments === "test" ? "Test mode: no card is charged." : "Payments aren't set up yet.";
+    $("bWalletRow").hidden = $("bWallet").hidden = !S.wallet;
+    $("bCancelNote").textContent = cur.kind === "call" && S.cancelHours ? `Free cancellation up to ${S.cancelHours} hours before the start.` : "";
     setMsg($("bMsg"), "");
-    updAfter();
+    updWallet();
     $("dBook").showModal();
     if (cur.kind === "call") {
       $("bSlots").innerHTML = '<p class="muted" style="margin:0">Finding free times…</p>';
@@ -143,31 +138,39 @@
       : '<p class="muted" style="margin:0">No free times right now. Please check back soon.</p>';
   }
   $("bSlots").onclick = (e) => { const b = e.target.closest(".chip"); if (b) { slotPick = +b.dataset.t; drawSlots(); } };
-  function updAfter() {
-    if (!cur || !S.user) return;
-    const after = S.user.balancePence - cur.pricePence;
-    $("bAfter").textContent = after < 0 ? `Short by ${money(-after)}` : money(after);
-    $("bAfter").style.color = after < 0 ? "var(--bad)" : "";
-    $("bPay").disabled = after < 0;
+  function updWallet() {
+    $("bTop").hidden = true;
+    if (!cur || !S.user || !S.wallet) return;
+    const enough = S.user.balancePence >= cur.pricePence;
+    $("bWalletBal").textContent = money(S.user.balancePence);
+    $("bWallet").disabled = !enough;
+    $("bWallet").textContent = enough ? "Pay from wallet" : "Wallet too low";
+    $("bTop").hidden = enough;
   }
-  $("bTop").onclick = () => { $("dBook").close(); openTop(Math.max(5, Math.ceil((cur.pricePence - S.user.balancePence) / 100))); };
-  $("fBook").addEventListener("submit", async (e) => {
-    e.preventDefault();
+  async function book(payWith) {
     if (cur.kind === "call" && !slotPick) return setMsg($("bMsg"), "Please pick a time.", "bad");
-    $("bPay").disabled = true;
+    $("bPay").disabled = $("bWallet").disabled = true;
+    setMsg($("bMsg"), payWith === "card" && S.payments === "stripe" ? "Taking you to secure payment…" : "Booking…");
     try {
-      const d = await api("/bookings", { serviceId: cur.id, start: slotPick, note: $("bNote").value });
-      S.user.balancePence = d.balancePence; render();
-      $("dBook").close(); $("bNote").value = "";
-      const b = d.booking;
-      listDialog("You're booked", `<p>You're booked for <b>${esc(b.serviceTitle)}</b>${b.start ? " on " + esc(fmtWhen(b.start, b.end)) : ""}. ${esc(money(b.pricePence))} was paid from your wallet.</p>` +
-        (b.inCalendar ? "<p>A calendar invite is on its way to your email.</p>" : "") +
-        (b.start ? `<a class="btn" href="${esc(gcalLink(b.serviceTitle + " with " + S.profile.name, b.start, b.end))}" target="_blank" rel="noopener">Add to Google Calendar</a>` : ""));
+      const d = await api("/bookings", { serviceId: cur.id, start: slotPick, note: $("bNote").value, payWith });
+      if (d.redirect) { location.href = d.redirect; return; }
+      if (d.user) S.user = d.user;
+      render(); $("dBook").close(); $("bNote").value = "";
+      showBooked(d.booking);
     } catch (err) {
       setMsg($("bMsg"), err.message, "bad");
       if (err.status === 409) { slotPick = null; slots = (await api(`/slots?service=${encodeURIComponent(cur.id)}`)).slots; drawSlots(); }
-    } finally { updAfter(); }
-  });
+    } finally { $("bPay").disabled = S.payments === "off"; updWallet(); }
+  }
+  $("fBook").addEventListener("submit", (e) => { e.preventDefault(); book("card"); });
+  $("bWallet").onclick = () => book("wallet");
+  $("bTop").onclick = () => { $("dBook").close(); openTop(Math.max(5, Math.ceil((cur.pricePence - S.user.balancePence) / 100))); };
+
+  function showBooked(b) {
+    listDialog("You're booked", `<p>You're booked for <b>${esc(b.serviceTitle)}</b>${b.start ? " on " + esc(fmtWhen(b.start, b.end)) : ""}. ${esc(money(b.pricePence))} ${b.payMethod === "test" ? "(test, nothing charged)" : "paid"}.</p>` +
+      "<p>A confirmation email is on its way" + (b.inCalendar ? ", with a calendar invite and meeting link" : "") + ".</p>" +
+      (b.start ? `<a class="btn" href="${esc(gcalLink(b.serviceTitle + " with " + S.profile.name, b.start, b.end))}" target="_blank" rel="noopener">Add to Google Calendar</a>` : ""));
+  }
 
   /* ------------------------------ top up ------------------------------ */
   let pick = null;
@@ -175,8 +178,8 @@
   function openTop(need) {
     pick = PRESETS.includes(need) ? need : null;
     $("tAmt").value = need && !pick ? need : "";
-    $("tNote").textContent = S.payments === "stripe" ? "You'll pay securely by card on Stripe, then come back here."
-      : S.payments === "test" ? "Test mode: no card is charged. Add Stripe keys in .env to take real payments." : "Top-ups aren't available yet.";
+    $("tNote").textContent = S.payments === "stripe" ? "You'll pay securely on Stripe (card, Google Pay or Apple Pay), then come back here."
+      : S.payments === "test" ? "Test mode: no card is charged." : "Top-ups aren't available yet.";
     drawChips(); setMsg($("tMsg"), ""); $("dTop").showModal();
   }
   function drawChips() { $("tChips").innerHTML = PRESETS.map((v) => `<button type="button" class="chip" data-v="${v}" aria-pressed="${pick === v}">£${v}</button>`).join(""); }
@@ -196,39 +199,50 @@
     } catch (err) { setMsg($("tMsg"), err.message, "bad"); }
     finally { $("tGo").disabled = false; }
   });
-
-  /* ------------------------------- lists ------------------------------ */
   $("histBtn").onclick = async () => {
     const d = await api("/wallet");
     listDialog("Wallet history", d.txns.length ? d.txns.map((t) =>
       `<div class="tx"><span>${esc(t.at)} UTC<br>${esc(t.label)}</span><span class="${t.amountPence > 0 ? "plus" : "minus"}">${t.amountPence > 0 ? "+" : "−"}${esc(money(Math.abs(t.amountPence)))}</span></div>`).join("")
-      : "<p>No transactions yet. Top up to get started.</p>");
+      : "<p>No transactions yet.</p>");
   };
+
+  /* ------------------------------- lists ------------------------------ */
   const whenText = (b) => (b.start ? fmtWhen(b.start, b.end) : "Priority DM");
-  $("myBtn").onclick = async () => {
+  const statusText = (b) => b.status === "cancelled"
+    ? `<b>Cancelled</b>${b.refundedPence ? ` · ${esc(money(b.refundedPence))} refunded` : ""}`
+    : b.status === "pending" ? "<b>Waiting for payment</b>" : "";
+  async function showMine() {
     const d = await api("/bookings/mine");
     listDialog("My bookings", d.bookings.length ? d.bookings.map((b) =>
-      `<div class="tx"><span><b>${esc(b.serviceTitle)}</b> · ${esc(whenText(b))}${b.status === "cancelled" ? " · <b>Cancelled, refunded</b>" : ""}${b.note ? "<br>" + esc(b.note) : ""}
-        ${b.start && b.status === "confirmed" ? `<br><a class="mini" href="${esc(gcalLink(b.serviceTitle + " with " + S.profile.name, b.start, b.end))}" target="_blank" rel="noopener">Add to Google Calendar</a>` : ""}</span>
+      `<div class="tx"><span><b>${esc(b.serviceTitle)}</b> · ${esc(whenText(b))}${b.note ? "<br>" + esc(b.note) : ""}${statusText(b) ? "<br>" + statusText(b) : ""}
+        ${b.start && b.status === "confirmed" ? `<br><a class="mini" href="${esc(gcalLink(b.serviceTitle + " with " + S.profile.name, b.start, b.end))}" target="_blank" rel="noopener">Add to Google Calendar</a>` : ""}
+        ${b.canCancel ? ` <button type="button" class="mini" data-mycancel="${b.id}">Cancel &amp; refund</button>` : ""}</span>
         <span class="minus">${esc(money(b.pricePence))}</span></div>`).join("") : "<p>You haven't booked anything yet.</p>");
-  };
+  }
+  $("myBtn").onclick = showMine;
+
   async function showAdminBookings() {
     const d = await api("/admin/bookings");
     listDialog("Bookings received", d.bookings.length
-      ? `<div class="sum"><span>${d.bookings.length} booking${d.bookings.length > 1 ? "s" : ""}</span><span>${esc(money(d.earnedPence))} earned</span></div>` +
+      ? `<div class="sum"><span>${d.paidCount} paid booking${d.paidCount === 1 ? "" : "s"}</span><span>${esc(money(d.earnedPence))} earned</span></div>` +
         d.bookings.map((b) => `<div class="tx"><span>${esc(b.customerName)} (${esc(b.customerEmail)})<br><b>${esc(b.serviceTitle)}</b> · ${esc(whenText(b))}
-          ${b.note ? "<br>" + esc(b.note) : ""}<br>${b.status === "cancelled" ? "<b>Cancelled, refunded</b>" : (b.inCalendar ? '<span class="plus">In your Google Calendar</span> ' : "") +
+          · ${esc({ card: "card", wallet: "wallet", test: "test, unpaid" }[b.payMethod] || b.payMethod)}
+          ${b.note ? "<br>" + esc(b.note) : ""}<br>${b.status === "cancelled" ? statusText(b) + (b.cancelledBy ? ` by ${esc(b.cancelledBy)}` : "") : (b.inCalendar ? '<span class="plus">In your Google Calendar</span> ' : "") +
           `<button type="button" class="mini" data-cancel="${b.id}">Cancel &amp; refund</button>`}</span><span class="minus">${esc(money(b.pricePence))}</span></div>`).join("")
       : "<p>No bookings yet.</p>");
   }
   $("adminBtn").onclick = showAdminBookings;
+
+  // Cancel buttons ask for a second tap, so nobody refunds by accident.
   $("lBody").addEventListener("click", async (e) => {
-    const c = e.target.closest("[data-cancel]");
+    const c = e.target.closest("[data-cancel],[data-mycancel]");
     if (!c) return;
     if (c.dataset.sure !== "1") { c.dataset.sure = "1"; c.textContent = "Tap again to cancel and refund"; return; }
-    c.disabled = true;
-    try { await api(`/admin/bookings/${c.dataset.cancel}/cancel`, {}); await showAdminBookings(); }
-    catch (err) { c.textContent = err.message; }
+    c.disabled = true; c.textContent = "Cancelling…";
+    try {
+      if (c.dataset.cancel) { await api(`/admin/bookings/${c.dataset.cancel}/cancel`, {}); await showAdminBookings(); }
+      else { await api(`/bookings/${c.dataset.mycancel}/cancel`, {}); await load(); await showMine(); }
+    } catch (err) { c.textContent = err.message; }
   });
 
   /* ---------------------------- edit page ----------------------------- */
@@ -239,7 +253,7 @@
       <label>Title<input data-k="title" value="${esc(s.title)}" maxlength="80"></label>
       <label>Type<select data-k="kind"><option value="call"${s.kind === "call" ? " selected" : ""}>Video call</option><option value="dm"${s.kind === "dm" ? " selected" : ""}>Priority DM</option></select></label>
       <label>${s.kind === "dm" ? "Reply days" : "Minutes"}<input data-k="len" type="number" min="1" value="${esc(s.len)}"></label>
-      <label>Price £<input data-k="price" type="number" min="0" step="0.5" value="${esc(s.price)}"></label>
+      <label>Price £<input data-k="price" type="number" min="0.3" step="0.5" value="${esc(s.price)}"></label>
       <div class="full"><label><input data-k="popular" type="checkbox"${s.popular ? " checked" : ""}> Popular badge</label>
       <label>Order<input data-k="sort" type="number" style="width:80px" value="${esc(s.sort)}"></label>
       <button type="button" class="del" data-del="${i}">Remove</button></div></div>`;
@@ -247,8 +261,8 @@
   const drawSvcs = () => { $("eSvcs").innerHTML = draft.map(svcRow).join(""); };
   function drawCal() {
     const g = S.google;
-    $("eCalNote").textContent = !g.configured ? "Not set up yet. Add your Google keys to .env (see README), then restart the server."
-      : g.connected ? "Connected. Busy times are hidden from visitors, and every new call booking is added to your calendar with a Meet link and an invite to the client."
+    $("eCalNote").textContent = !g.configured ? "Not set up yet. Add your Google keys to the server settings (see README), then restart."
+      : g.connected ? "Connected. Busy times are hidden from visitors, and every paid call booking is added to your calendar with a Meet link and an invite to the client."
       : "Connect your calendar so visitors only see times you're free, and bookings land in your calendar automatically.";
     $("eCalBtns").innerHTML = !g.configured ? "" : g.connected
       ? '<button type="button" class="btn" id="gOff">Disconnect</button>'
@@ -293,9 +307,44 @@
     finally { $("eSave").disabled = false; }
   });
 
+  /* ---------------------- coming back from Stripe ---------------------- */
+  async function readReturnParams() {
+    const q = new URLSearchParams(location.search);
+    if (q.toString()) history.replaceState(null, "", location.pathname);
+    const msgs = {
+      "topup=success": ["Payment received. Your wallet has been topped up.", "ok"],
+      "topup=pending": ["We're confirming your payment. Your balance will update shortly.", ""],
+      "topup=cancelled": ["Top-up cancelled. No money was taken.", ""],
+      "booking=refunded": ["Sorry, that time was taken just before your payment came through. You've been refunded in full; please pick another time.", "bad"],
+      "google=connected": ["Google Calendar connected. Busy times are now hidden and bookings go straight into your calendar.", "ok"],
+      "google=failed": ["Couldn't connect Google Calendar. Please try again.", "bad"],
+      "google=cancelled": ["Google Calendar connection was cancelled.", ""],
+      "google=not-configured": ["Google Calendar isn't set up on the server yet. Add GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET (see README).", "bad"],
+      "google=owner-only": ["Only the page owner can connect Google Calendar. Sign in with the owner email first.", "bad"],
+      "reset=done": ["Your password has been changed and you're signed in.", "ok"],
+    };
+    for (const [k, v] of q) if (msgs[`${k}=${v}`]) banner(...msgs[`${k}=${v}`]);
+    const id = Number(q.get("b"));
+    const status = q.get("booking");
+    if (status === "cancelled" && id) {
+      banner("Payment cancelled. No money was taken, and the time has been released.");
+      api(`/bookings/${id}/abandon`, {}).catch(() => {});
+    }
+    if ((status === "confirmed" || status === "processing") && id) {
+      // Stripe may take a few seconds to confirm (longer for bank payments): check a few times.
+      banner("Confirming your payment…");
+      for (let i = 0; i < 8; i++) {
+        const b = await api(`/bookings/${id}`).then((d) => d.booking).catch(() => null);
+        if (b?.status === "confirmed") { banner(""); showBooked(b); return; }
+        if (b?.status === "cancelled") { banner(msgs["booking=refunded"][0], "bad"); return; }
+        await new Promise((r) => setTimeout(r, 2000));
+      }
+      banner("Your payment is still being confirmed. You'll get an email as soon as it's done, and it will show in My bookings.");
+    }
+  }
+
   /* ------------------------------ start ------------------------------- */
   document.querySelector(".pills").onclick = (e) => { const b = e.target.closest(".pill"); if (b) { S.filter = b.dataset.f; render(); } };
   $("grid").onclick = (e) => { const c = e.target.closest(".card"); if (c) openBook(c.dataset.id); };
-  readReturnParams();
-  load().catch(() => { $("grid").innerHTML = '<p class="msg bad">Can\'t reach the server. Is it running? (npm start)</p>'; });
+  load().then(readReturnParams).catch(() => { $("grid").innerHTML = '<p class="msg bad">Can\'t reach the server. Is it running? (npm start)</p>'; });
 })();

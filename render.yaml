@@ -1,0 +1,40 @@
+# One-click setup on Render (https://render.com): New > Blueprint > pick this repo.
+services:
+  - type: web
+    name: booking-website
+    runtime: node
+    plan: starter            # a persistent disk needs a paid plan
+    buildCommand: npm ci --omit=dev
+    startCommand: node --no-warnings=ExperimentalWarning src/server.js
+    healthCheckPath: /healthz
+    disk:
+      name: data
+      mountPath: /var/data
+      sizeGB: 1
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: NODE_VERSION
+        value: "24"
+      - key: DB_FILE
+        value: /var/data/app.db
+      - key: BASE_URL
+        sync: false          # e.g. https://book.your-domain.com
+      - key: OWNER_EMAIL
+        sync: false
+      - key: STRIPE_SECRET_KEY
+        sync: false
+      - key: STRIPE_WEBHOOK_SECRET
+        sync: false
+      - key: RESEND_API_KEY
+        sync: false
+      - key: EMAIL_FROM
+        sync: false
+      - key: GOOGLE_CLIENT_ID
+        sync: false
+      - key: GOOGLE_CLIENT_SECRET
+        sync: false
+      - key: CLIENT_CANCEL_HOURS
+        value: "24"
+      - key: WALLET_ENABLED
+        value: "false"

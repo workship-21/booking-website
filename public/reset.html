@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Choose a new password</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+<div class="doc">
+  <a class="back" href="/">← Back to bookings</a>
+  <h1>Choose a new password</h1>
+  <form class="panel" id="f">
+    <label>New password<input id="p1" type="password" minlength="8" required autocomplete="new-password"></label>
+    <label>Type it again<input id="p2" type="password" minlength="8" required autocomplete="new-password"></label>
+    <div class="msg" id="msg"></div>
+    <button class="btn dark" id="go">Save new password</button>
+  </form>
+</div>
+<script src="/reset.js"></script>
+</body>
+</html>

@@ -1,47 +1,73 @@
-// Stripe (card top-ups) and Google Calendar, called over their REST APIs.
-// Both are optional: without keys the app still runs.
+// Stripe (payments), Google Calendar and email, called over their REST APIs.
+// All are optional while you develop: without keys the app still runs in test mode.
 const crypto = require("node:crypto");
 const { getSetting, setSetting } = require("./db");
 const { TZ } = require("./slots");
 
 const BASE_URL = (process.env.BASE_URL || `http://localhost:${process.env.PORT || 3000}`).replace(/\/$/, "");
+const HOLD_MINUTES = 30; // a slot is held this long while the client pays (Stripe's minimum session life)
 
 /* ============================== Stripe ============================== */
 const stripeOn = () => !!process.env.STRIPE_SECRET_KEY;
+const STRIPE_API = process.env.STRIPE_API_BASE || "https://api.stripe.com/v1"; // override only for tests
 
-async function stripe(method, path, form) {
-  const res = await fetch("https://api.stripe.com/v1" + path, {
-    method,
-    headers: { Authorization: `Bearer ${process.env.STRIPE_SECRET_KEY}`, "Content-Type": "application/x-www-form-urlencoded" },
-    body: form ? new URLSearchParams(form).toString() : undefined,
-  });
+async function stripe(method, path, form, idempotencyKey) {
+  const headers = { Authorization: `Bearer ${process.env.STRIPE_SECRET_KEY}`, "Content-Type": "application/x-www-form-urlencoded" };
+  if (idempotencyKey) headers["Idempotency-Key"] = idempotencyKey;
+  const res = await fetch(STRIPE_API + path, { method, headers, body: form ? new URLSearchParams(form).toString() : undefined });
   const data = await res.json();
   if (!res.ok) throw new Error(data.error?.message || `Stripe error ${res.status}`);
   return data;
 }
 
-function createTopupSession(user, pence) {
-  return stripe("POST", "/checkout/sessions", {
+// No payment_method_types is set on purpose: Stripe then shows every method you've switched on
+// in your Dashboard (cards, Google Pay, Apple Pay, Link, PayPal, local methods...).
+// adaptive_pricing lets visitors abroad see and pay in their own currency; you still receive GBP.
+function checkoutForm({ name, pence, email, metadata, cancelPath, expiresAt }) {
+  const form = {
     mode: "payment",
     "line_items[0][price_data][currency]": "gbp",
-    "line_items[0][price_data][product_data][name]": "Wallet top-up",
+    "line_items[0][price_data][product_data][name]": name,
     "line_items[0][price_data][unit_amount]": String(pence),
     "line_items[0][quantity]": "1",
-    customer_email: user.email,
-    client_reference_id: String(user.id),
-    "metadata[user_id]": String(user.id),
-    "metadata[purpose]": "wallet_topup",
-    "metadata[amount_pence]": String(pence),
-    // Visitors abroad see and pay the price in their own currency; you still receive GBP.
+    customer_email: email,
     "adaptive_pricing[enabled]": "true",
+    "payment_intent_data[description]": name,
     success_url: `${BASE_URL}/api/stripe/return?session_id={CHECKOUT_SESSION_ID}`,
-    cancel_url: `${BASE_URL}/?topup=cancelled`,
-  });
+    cancel_url: `${BASE_URL}${cancelPath}`,
+  };
+  if (expiresAt) form.expires_at = String(Math.floor(expiresAt / 1000));
+  for (const [k, v] of Object.entries(metadata)) {
+    form[`metadata[${k}]`] = String(v);
+    form[`payment_intent_data[metadata][${k}]`] = String(v);
+  }
+  return form;
 }
-const getSession = (id) => stripe("GET", `/checkout/sessions/${encodeURIComponent(id)}`);
 
-// No payment_method_types is set on purpose: Stripe then shows every method you've
-// switched on in your Dashboard (cards, Google Pay, Apple Pay, Link, PayPal, local methods...).
+function createBookingSession(booking, user, label) {
+  return stripe("POST", "/checkout/sessions", checkoutForm({
+    name: label, pence: booking.price_pence, email: user.email,
+    metadata: { purpose: "booking", booking_id: booking.id, user_id: user.id, amount_pence: booking.price_pence },
+    cancelPath: `/?booking=cancelled&b=${booking.id}`,
+    expiresAt: booking.hold_expires_at,
+  }), `booking-${booking.id}-${booking.hold_expires_at}`);
+}
+
+function createTopupSession(user, pence) {
+  return stripe("POST", "/checkout/sessions", checkoutForm({
+    name: "Wallet top-up", pence, email: user.email,
+    metadata: { purpose: "wallet_topup", user_id: user.id, amount_pence: pence },
+    cancelPath: "/?topup=cancelled",
+  }));
+}
+
+const getSession = (id) => stripe("GET", `/checkout/sessions/${encodeURIComponent(id)}`);
+const expireSession = (id) => stripe("POST", `/checkout/sessions/${encodeURIComponent(id)}/expire`).catch(() => null);
+
+// Full refund to the card that paid. The idempotency key stops a double refund.
+function refundPayment(paymentIntent, bookingId) {
+  return stripe("POST", "/refunds", { payment_intent: paymentIntent, "metadata[booking_id]": String(bookingId) }, `refund-${paymentIntent}`);
+}
 
 // Checks the Stripe-Signature header on webhook calls.
 function verifyWebhook(rawBody, header) {
@@ -53,6 +79,28 @@ function verifyWebhook(rawBody, header) {
   const expected = crypto.createHmac("sha256", secret).update(`${t}.${rawBody}`).digest("hex");
   const sigs = header.split(",").filter((kv) => kv.startsWith("v1=")).map((kv) => kv.slice(3));
   return sigs.some((s) => s.length === expected.length && crypto.timingSafeEqual(Buffer.from(s), Buffer.from(expected)));
+}
+
+/* =============================== Email =============================== */
+// Sends through Resend (https://resend.com) when RESEND_API_KEY is set; otherwise prints to the console.
+const emailOn = () => !!(process.env.RESEND_API_KEY && process.env.EMAIL_FROM);
+
+async function sendEmail({ to, subject, text, replyTo }) {
+  if (!to) return;
+  if (!emailOn()) {
+    console.log(`\n--- email (not sent: set RESEND_API_KEY and EMAIL_FROM) ---\nTo: ${to}\nSubject: ${subject}\n\n${text}\n---\n`);
+    return;
+  }
+  try {
+    const res = await fetch(process.env.RESEND_API_BASE || "https://api.resend.com/emails", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${process.env.RESEND_API_KEY}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ from: process.env.EMAIL_FROM, to: [to], subject, text, ...(replyTo ? { reply_to: replyTo } : {}) }),
+    });
+    if (!res.ok) console.error("Email failed:", res.status, await res.text());
+  } catch (e) {
+    console.error("Email failed:", e.message);
+  }
 }
 
 /* ========================== Google Calendar ========================== */
@@ -154,6 +202,7 @@ async function deleteCalendarEvent(eventId) {
 }
 
 module.exports = {
-  BASE_URL, stripeOn, createTopupSession, getSession, verifyWebhook,
+  BASE_URL, HOLD_MINUTES, stripeOn, createBookingSession, createTopupSession, getSession, expireSession, refundPayment, verifyWebhook,
+  emailOn, sendEmail,
   googleConfigured, googleConnected, googleAuthUrl, googleExchangeCode, busyTimes, createCalendarEvent, deleteCalendarEvent,
 };

@@ -1,12 +1,12 @@
-// SQLite database (built into Node 22.13+). Data lives in data/app.db.
+// SQLite database (built into Node 22.13+). Data lives in data/app.db unless DB_FILE is set.
 const { DatabaseSync } = require("node:sqlite");
 const fs = require("node:fs");
 const path = require("node:path");
 
-const dir = path.join(__dirname, "..", "data");
-fs.mkdirSync(dir, { recursive: true });
-const db = new DatabaseSync(process.env.DB_FILE || path.join(dir, "app.db"));
-db.exec("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;");
+const file = process.env.DB_FILE || path.join(__dirname, "..", "data", "app.db");
+fs.mkdirSync(path.dirname(file), { recursive: true });
+const db = new DatabaseSync(file);
+db.exec("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;");
 
 db.exec(`
 CREATE TABLE IF NOT EXISTS users (
@@ -18,6 +18,11 @@ CREATE TABLE IF NOT EXISTS users (
 );
 CREATE TABLE IF NOT EXISTS sessions (
   token TEXT PRIMARY KEY,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  expires_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS reset_tokens (
+  token_hash TEXT PRIMARY KEY,
   user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   expires_at INTEGER NOT NULL
 );
@@ -36,7 +41,7 @@ CREATE TABLE IF NOT EXISTS services (
   sort INTEGER NOT NULL DEFAULT 0,
   active INTEGER NOT NULL DEFAULT 1
 );
--- Wallet ledger: balance = SUM(amount_pence). Never edited, only appended.
+-- Wallet ledger (only used when WALLET_ENABLED=true): balance = SUM(amount_pence). Append-only.
 CREATE TABLE IF NOT EXISTS ledger (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   user_id INTEGER NOT NULL REFERENCES users(id),
@@ -55,13 +60,27 @@ CREATE TABLE IF NOT EXISTS bookings (
   start_ms INTEGER,                -- null for Priority DMs
   end_ms INTEGER,
   note TEXT NOT NULL DEFAULT '',
-  status TEXT NOT NULL DEFAULT 'confirmed',
+  status TEXT NOT NULL DEFAULT 'confirmed',  -- pending | confirmed | cancelled | expired
   gcal_event_id TEXT,
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 CREATE INDEX IF NOT EXISTS idx_ledger_user ON ledger(user_id);
 CREATE INDEX IF NOT EXISTS idx_bookings_start ON bookings(start_ms);
+CREATE INDEX IF NOT EXISTS idx_bookings_user ON bookings(user_id);
 `);
+
+// Columns added after the first version (safe to run on an existing database).
+function addColumn(table, col, def) {
+  const cols = db.prepare(`PRAGMA table_info(${table})`).all().map((c) => c.name);
+  if (!cols.includes(col)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${col} ${def}`);
+}
+addColumn("bookings", "pay_method", "TEXT NOT NULL DEFAULT 'wallet'"); // card | wallet | test
+addColumn("bookings", "stripe_session_id", "TEXT");
+addColumn("bookings", "stripe_payment_intent", "TEXT");
+addColumn("bookings", "hold_expires_at", "INTEGER");          // pending bookings hold the slot until then
+addColumn("bookings", "refunded_pence", "INTEGER NOT NULL DEFAULT 0");
+addColumn("bookings", "cancelled_by", "TEXT");                 // client | owner | system
+db.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_bookings_session ON bookings(stripe_session_id) WHERE stripe_session_id IS NOT NULL");
 
 function getSetting(key, fallback) {
   const row = db.prepare("SELECT value FROM settings WHERE key = ?").get(key);

@@ -4,8 +4,10 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Book a session</title>
+<meta name="description" content="Book a 1:1 call, mentorship session or priority DM.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/styles.css">
 </head>
 <body>
@@ -14,11 +16,11 @@
   <div class="orb" aria-hidden="true"></div>
   <div><h1 id="pName"></h1><p class="tag" id="pTag"></p></div>
 
-  <section class="wallet" aria-label="Your wallet">
+  <section class="wallet" id="walletBox" aria-label="Your wallet" hidden>
     <small>Your wallet</small>
     <div class="bal" id="bal">£0.00</div>
     <div class="row" id="walletBtns"><button class="btn dark" id="topBtn">Top up</button><button class="btn" id="histBtn">History</button></div>
-    <span class="note" id="walletNote">Sign in to top up and book.</span>
+    <span class="note" id="walletNote"></span>
   </section>
 
   <div class="foot">
@@ -32,7 +34,8 @@
 </aside>
 
 <main>
-  <div class="banner" id="banner" hidden></div>
+  <div class="banner" id="testBanner" hidden>Test mode: payments aren't set up yet, so bookings are free and nothing is charged.</div>
+  <div class="banner" id="banner" role="status" hidden></div>
   <div class="pills" role="group" aria-label="Filter services">
     <button class="pill" data-f="all" aria-pressed="true">All</button>
     <button class="pill" data-f="call" aria-pressed="false">1:1 Call</button>
@@ -44,17 +47,24 @@
     <p id="pAbout"></p>
     <a class="li" id="pLink" href="#" aria-label="LinkedIn profile" target="_blank" rel="noopener" hidden>in</a>
   </section>
+  <footer class="site-foot">
+    <a href="/terms">Terms &amp; refunds</a>
+    <a href="/privacy">Privacy</a>
+    <span>Payments by Stripe</span>
+  </footer>
 </main>
 </div>
 
-<!-- Sign in / create account -->
+<!-- Sign in / create account / forgot password -->
 <dialog id="dAuth"><form id="fAuth">
   <div class="dh"><h2 id="aTitle">Sign in</h2><button class="x" type="button" data-close aria-label="Close">×</button></div>
   <div class="db">
     <div class="tabs"><button type="button" class="chip" id="tabIn" aria-pressed="true">Sign in</button><button type="button" class="chip" id="tabUp" aria-pressed="false">Create account</button></div>
-    <label id="aNameL" hidden>Your name<input id="aName" autocomplete="name"></label>
+    <label id="aNameL" hidden>Your name<input id="aName" autocomplete="name" maxlength="80"></label>
     <label>Email<input id="aEmail" type="email" required autocomplete="email"></label>
-    <label>Password<input id="aPass" type="password" required minlength="8" autocomplete="current-password"></label>
+    <label id="aPassL">Password<input id="aPass" type="password" required minlength="8" autocomplete="current-password"></label>
+    <button type="button" class="linkbtn" id="aForgot">Forgot your password?</button>
+    <p class="note muted" style="margin:0">By creating an account you agree to the <a href="/terms" target="_blank">terms</a> and <a href="/privacy" target="_blank">privacy policy</a>.</p>
     <div class="msg" id="aMsg"></div>
   </div>
   <div class="df"><button class="btn dark" id="aGo">Sign in</button></div>
@@ -68,13 +78,18 @@
     <div id="bWhen"><div style="font-weight:600;font-size:14px;margin-bottom:6px">Pick a time <span class="muted" style="font-weight:500">· shown in your time</span></div><div class="slots" id="bSlots"></div></div>
     <label>What would you like to cover?<textarea id="bNote" maxlength="2000"></textarea></label>
     <div class="sum"><span>Price</span><span id="bPrice"></span></div>
-    <div class="sum"><span>Wallet after payment</span><span id="bAfter"></span></div>
+    <div class="sum" id="bWalletRow" hidden><span>Your wallet</span><span id="bWalletBal"></span></div>
+    <p class="note muted" style="margin:0"><span id="bPayNote"></span> <span id="bCancelNote"></span></p>
     <div class="msg" id="bMsg"></div>
   </div>
-  <div class="df"><button class="btn" type="button" id="bTop">Top up wallet</button><button class="btn dark" id="bPay">Pay from wallet</button></div>
+  <div class="df">
+    <button class="btn" type="button" id="bWallet" hidden>Pay from wallet</button>
+    <button class="btn" type="button" id="bTop" hidden>Top up</button>
+    <button class="btn dark" id="bPay">Pay</button>
+  </div>
 </form></dialog>
 
-<!-- Top up -->
+<!-- Top up (only when the wallet is turned on) -->
 <dialog id="dTop"><form id="fTop">
   <div class="dh"><h2>Top up wallet</h2><button class="x" type="button" data-close aria-label="Close">×</button></div>
   <div class="db">
